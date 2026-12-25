@@ -3,7 +3,8 @@ use crate::config::AppConfig;
 use crate::platform;
 use crate::render::{composite_annotations, transform_image};
 use crate::ui::icons::{tool_icon_button, toolbar_divider, ToolIcon};
-use crate::ui::{paint_annotations_on_canvas, rgba_to_color_image, TOOLBAR_BG, TOOLBAR_BORDER};
+use crate::ui::theme::{apply_theme, ThemePalette};
+use crate::ui::{paint_annotations_on_canvas, rgba_to_color_image};
 use ab_glyph::FontVec;
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Order, Pos2, Rect, Sense, Stroke,
@@ -184,6 +185,8 @@ impl PinWindow {
         font: Option<&FontVec>,
         ppp: f32,
     ) -> PinAction {
+        apply_theme(ctx, config.theme);
+        let palette = ThemePalette::from_mode(config.theme);
         let mut action = PinAction::None;
         let now = ctx.input(|i| i.time);
 
@@ -320,7 +323,8 @@ impl PinWindow {
                 .exact_height(40.0)
                 .frame(
                     egui::Frame::new()
-                        .fill(TOOLBAR_BG)
+                        .fill(palette.toolbar_bg)
+                        .stroke(Stroke::new(1.0_f32, palette.toolbar_border))
                         .inner_margin(egui::Margin::symmetric(6, 5)),
                 )
                 .show(ctx, |ui| {
@@ -339,34 +343,36 @@ impl PinWindow {
                         ];
                         for (t, icon, tip) in tools {
                             let active = self.tool == t;
-                            if tool_icon_button(ui, icon, active, true, None, None, tip).clicked() {
+                            if tool_icon_button(ui, &palette, icon, active, true, None, None, tip).clicked() {
                                 self.tool = t;
                             }
                         }
 
-                        toolbar_divider(ui);
+                        toolbar_divider(ui, &palette);
                         for col in [PALETTE_COLORS[0], PALETTE_COLORS[2], PALETTE_COLORS[3], PALETTE_COLORS[4]] {
                             let c32 = Color32::from_rgb(col[0], col[1], col[2]);
                             let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
                             ui.painter().circle_filled(r.center(), 6.0, c32);
                             if self.active_color == col {
-                                ui.painter().circle_stroke(r.center(), 7.5, Stroke::new(1.6_f32, Color32::WHITE));
+                                let ring = if palette.is_dark { Color32::WHITE } else { palette.accent };
+                                ui.painter().circle_stroke(r.center(), 7.5, Stroke::new(1.6_f32, ring));
                             }
                             if resp.clicked() {
                                 self.active_color = col;
                             }
                         }
 
-                        toolbar_divider(ui);
-                        if tool_icon_button(ui, ToolIcon::Undo, false, self.stack.can_undo(), None, None, "撤销 (Ctrl+Z)").clicked() {
+                        toolbar_divider(ui, &palette);
+                        if tool_icon_button(ui, &palette, ToolIcon::Undo, false, self.stack.can_undo(), None, None, "撤销 (Ctrl+Z)").clicked() {
                             self.stack.undo();
                         }
                         if tool_icon_button(
                             ui,
+                            &palette,
                             ToolIcon::Confirm,
                             false,
                             true,
-                            Some(Color32::from_rgb(16, 185, 129)),
+                            Some(palette.success),
                             Some(Color32::WHITE),
                             "完成并应用标注 (Space)",
                         )
@@ -572,15 +578,15 @@ impl PinWindow {
                         let galley = painter.layout_no_wrap(
                             msg.clone(),
                             FontId::proportional(12.5),
-                            Color32::WHITE,
+                            palette.text_primary,
                         );
                         let hud_rect = Rect::from_center_size(
                             rect.center(),
                             galley.size() + Vec2::new(16.0, 8.0),
                         );
-                        painter.rect_filled(hud_rect, 5.0, TOOLBAR_BG);
-                        painter.rect_stroke(hud_rect, 5.0, Stroke::new(1.0_f32, TOOLBAR_BORDER), StrokeKind::Outside);
-                        painter.galley(hud_rect.min + Vec2::new(8.0, 4.0), galley, Color32::WHITE);
+                        painter.rect_filled(hud_rect, 6.0, palette.toolbar_bg);
+                        painter.rect_stroke(hud_rect, 6.0, Stroke::new(1.0_f32, palette.toolbar_border), StrokeKind::Outside);
+                        painter.galley(hud_rect.min + Vec2::new(8.0, 4.0), galley, palette.text_primary);
                         ctx.request_repaint();
                     } else {
                         self.hud_message = None;

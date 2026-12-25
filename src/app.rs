@@ -11,6 +11,7 @@ use crate::ui::configure_fonts_and_style;
 use crate::ui::overlay::{OverlayOutcome, SnipOverlay};
 use crate::ui::panel::{MainPanel, PanelAction};
 use crate::ui::pin::{PinAction, PinWindow};
+use crate::ui::theme::apply_theme;
 use ab_glyph::FontVec;
 use chrono::Local;
 use egui::{Pos2, ViewportCommand};
@@ -48,7 +49,7 @@ impl RustSnipApp {
         let mut config = AppConfig::load();
         config.launch_at_startup = platform::is_auto_start_enabled();
         let cjk_bytes = platform::load_system_cjk_font();
-        configure_fonts_and_style(&cc.egui_ctx, cjk_bytes.as_deref());
+        configure_fonts_and_style(&cc.egui_ctx, cjk_bytes.as_deref(), config.theme);
         let export_font = cjk_bytes.and_then(|b| FontVec::try_from_vec(b).ok());
 
         let command_queue = Arc::new(Mutex::new(VecDeque::new()));
@@ -494,7 +495,14 @@ impl eframe::App for RustSnipApp {
                         self.last_status = e;
                     }
                 },
+                PanelAction::ChangeTheme(mode) => {
+                    self.config.theme = mode;
+                    self.config.save();
+                    apply_theme(ctx, mode);
+                    self.last_status = format!("已切换为{}", mode.label());
+                }
                 PanelAction::ConfigSaved => {
+                    apply_theme(ctx, self.config.theme);
                     if let Err(e) = platform::set_auto_start(self.config.launch_at_startup) {
                         self.config.launch_at_startup = platform::is_auto_start_enabled();
                         self.last_status = e;

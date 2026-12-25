@@ -3,6 +3,34 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeMode {
+    Light,
+    Dark,
+}
+
+impl Default for ThemeMode {
+    fn default() -> Self {
+        Self::Light
+    }
+}
+
+impl ThemeMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Light => "亮色主题",
+            Self::Dark => "暗色主题",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Light,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImageFormatPref {
     Png,
     Jpeg,
@@ -34,6 +62,8 @@ pub struct AppConfig {
     pub show_panel_on_startup: bool,
     #[serde(default)]
     pub launch_at_startup: bool,
+    #[serde(default)]
+    pub theme: ThemeMode,
     pub default_save_dir: PathBuf,
     pub default_format: ImageFormatPref,
     pub jpeg_quality: u8,
@@ -58,6 +88,7 @@ impl Default for AppConfig {
             show_magnifier: true,
             show_panel_on_startup: true,
             launch_at_startup: false,
+            theme: ThemeMode::Light,
             default_save_dir: save_dir,
             default_format: ImageFormatPref::Png,
             jpeg_quality: 92,

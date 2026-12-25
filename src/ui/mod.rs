@@ -2,21 +2,25 @@ pub mod icons;
 pub mod overlay;
 pub mod panel;
 pub mod pin;
+pub mod theme;
 
 use crate::annotation::{Annotation, AnnotationKind};
+use crate::config::ThemeMode;
 use crate::render::arrow_polygon;
 use egui::{
-    Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2,
-    Rect, Shape, Stroke, StrokeKind, Vec2,
+    Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Shape,
+    Stroke, StrokeKind, Vec2,
 };
 use image::RgbaImage;
 use std::sync::Arc;
 
 pub const ACCENT_CYAN: Color32 = Color32::from_rgb(14, 165, 233);
-pub const TOOLBAR_BG: Color32 = Color32::from_rgba_premultiplied(24, 26, 32, 242);
-pub const TOOLBAR_BORDER: Color32 = Color32::from_rgba_premultiplied(70, 76, 90, 220);
 
-pub fn configure_fonts_and_style(ctx: &egui::Context, cjk_font_bytes: Option<&[u8]>) {
+pub fn configure_fonts_and_style(
+    ctx: &egui::Context,
+    cjk_font_bytes: Option<&[u8]>,
+    theme_mode: ThemeMode,
+) {
     if let Some(bytes) = cjk_font_bytes {
         let mut fonts = FontDefinitions::default();
         fonts.font_data.insert(
@@ -32,14 +36,7 @@ pub fn configure_fonts_and_style(ctx: &egui::Context, cjk_font_bytes: Option<&[u
         ctx.set_fonts(fonts);
     }
 
-    let mut visuals = egui::Visuals::dark();
-    visuals.window_corner_radius = CornerRadius::same(8);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
-    visuals.widgets.active.corner_radius = CornerRadius::same(5);
-    visuals.selection.bg_fill = ACCENT_CYAN;
-    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    ctx.set_visuals(visuals);
+    theme::apply_theme(ctx, theme_mode);
 }
 
 pub fn rgba_to_color_image(img: &RgbaImage) -> egui::ColorImage {

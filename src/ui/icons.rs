@@ -1,3 +1,4 @@
+use crate::ui::theme::ThemePalette;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
     Ui, Vec2,
@@ -23,11 +24,16 @@ pub enum ToolIcon {
     Pin,
     Cancel,
     Confirm,
+    Sun,
+    Moon,
+    Snip,
+    Copy,
 }
 
-/// Crisp vector-icon button with hover / active / disabled states.
+/// Crisp theme-aware vector-icon button with hover / active / disabled states.
 pub fn tool_icon_button(
     ui: &mut Ui,
+    palette: &ThemePalette,
     icon: ToolIcon,
     selected: bool,
     enabled: bool,
@@ -46,60 +52,71 @@ pub fn tool_icon_button(
     let bg = if !enabled {
         Color32::TRANSPARENT
     } else if selected {
-        Color32::from_rgb(14, 165, 233)
+        palette.accent
     } else if let Some(bg_col) = accent_bg {
         if resp.hovered() {
-            lighten(bg_col, 18)
+            adjust_brightness(bg_col, if palette.is_dark { 18 } else { -14 })
         } else {
             bg_col
         }
     } else if resp.hovered() {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+        palette.toolbar_hover_bg
     } else {
         Color32::TRANSPARENT
     };
 
     if bg != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), bg);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
     }
 
     let fg = if !enabled {
-        Color32::from_rgba_unmultiplied(150, 158, 172, 90)
+        palette.toolbar_icon_disabled
     } else if selected || accent_bg.is_some() {
         icon_color_override.unwrap_or(Color32::WHITE)
     } else if let Some(ov) = icon_color_override {
-        if resp.hovered() {
-            lighten(ov, 20)
-        } else {
-            ov
-        }
+        ov
     } else if resp.hovered() {
-        Color32::WHITE
+        palette.toolbar_icon_hover
     } else {
-        Color32::from_rgb(216, 224, 236)
+        palette.toolbar_icon
     };
 
     paint_icon(ui.painter(), rect.shrink2(Vec2::new(6.0, 5.0)), icon, fg);
     resp.on_hover_text(tooltip)
 }
 
-/// Draw a sleek vertical 1px toolbar divider.
-pub fn toolbar_divider(ui: &mut Ui) {
+/// Draw a sleek vertical 1px toolbar divider matching the active theme.
+pub fn toolbar_divider(ui: &mut Ui, palette: &ThemePalette) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(7.0, 22.0), Sense::hover());
     let x = rect.center().x;
     ui.painter().line_segment(
         [Pos2::new(x, rect.min.y + 2.0), Pos2::new(x, rect.max.y - 2.0)],
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 130, 150, 85)),
+        Stroke::new(1.0_f32, palette.toolbar_divider),
     );
 }
 
-fn lighten(c: Color32, delta: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(
-        c.r().saturating_add(delta),
-        c.g().saturating_add(delta),
-        c.b().saturating_add(delta),
-        c.a(),
-    )
+/// Paint the RustSnip brand badge emblem (sky-blue rounded tile with crop corners & amber pin dot).
+pub fn paint_brand_logo(painter: &egui::Painter, rect: Rect) {
+    let side = rect.width().min(rect.height());
+    let r = Rect::from_center_size(rect.center(), Vec2::splat(side));
+    let p = |nx: f32, ny: f32| Pos2::new(r.min.x + nx * side, r.min.y + ny * side);
+
+    painter.rect_filled(r, CornerRadius::same((side * 0.25) as u8), Color32::from_rgb(14, 165, 233));
+
+    let sw = (side * 0.085).clamp(1.4_f32, 2.4_f32);
+    let white = Stroke::new(sw, Color32::WHITE);
+    // Four crisp viewfinder corners
+    painter.add(Shape::line(vec![p(0.24, 0.40), p(0.24, 0.24), p(0.40, 0.24)], white));
+    painter.add(Shape::line(vec![p(0.60, 0.24), p(0.76, 0.24), p(0.76, 0.40)], white));
+    painter.add(Shape::line(vec![p(0.76, 0.60), p(0.76, 0.76), p(0.60, 0.76)], white));
+    painter.add(Shape::line(vec![p(0.40, 0.76), p(0.24, 0.76), p(0.24, 0.60)], white));
+    // Center amber pin dot
+    painter.circle_filled(r.center(), side * 0.11, Color32::from_rgb(254, 240, 138));
+}
+
+fn adjust_brightness(c: Color32, delta: i16) -> Color32 {
+    let clamp = |v: u8| ((v as i16 + delta).clamp(0, 255)) as u8;
+    Color32::from_rgba_unmultiplied(clamp(c.r()), clamp(c.g()), clamp(c.b()), c.a())
 }
 
 /// Paint an anti-aliased Lucide/Snipaste-style vector icon centered inside `bounds`.
@@ -145,13 +162,11 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
             let tip = p(0.86, 0.14);
             let neck = p(0.68, 0.32);
             painter.line_segment([start, neck], Stroke::new(sw * 1.15, color));
-            // Filled crisp arrowhead
             let head = vec![tip, p(0.46, 0.20), p(0.80, 0.54)];
             painter.add(Shape::convex_polygon(head, color, Stroke::NONE));
         }
 
         ToolIcon::Pencil => {
-            // Slanted pen body + tip
             let body = vec![
                 p(0.24, 0.60),
                 p(0.66, 0.18),
@@ -159,26 +174,21 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
                 p(0.40, 0.76),
             ];
             painter.add(Shape::closed_line(body, stroke));
-            // Tip triangle
             painter.add(Shape::line(
                 vec![p(0.24, 0.60), p(0.14, 0.86), p(0.40, 0.76)],
                 stroke,
             ));
-            // Small graphite point
             painter.circle_filled(p(0.16, 0.84), sw * 0.75, color);
-            // Collar line near top
             painter.line_segment([p(0.56, 0.28), p(0.72, 0.44)], Stroke::new(sw * 0.85, color));
         }
 
         ToolIcon::Marker => {
-            // Translucent highlight band at bottom
             let band = Rect::from_min_max(p(0.12, 0.76), p(0.88, 0.92));
             painter.rect_filled(
                 band,
                 CornerRadius::same(2),
                 Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 110),
             );
-            // Chisel highlighter barrel
             let barrel = vec![
                 p(0.28, 0.56),
                 p(0.62, 0.14),
@@ -186,7 +196,6 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
                 p(0.50, 0.74),
             ];
             painter.add(Shape::closed_line(barrel, stroke));
-            // Chisel nib
             painter.add(Shape::convex_polygon(
                 vec![p(0.28, 0.56), p(0.44, 0.69), p(0.28, 0.78), p(0.18, 0.70)],
                 color,
@@ -195,7 +204,6 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
         }
 
         ToolIcon::Mosaic => {
-            // Crisp 3x3 pixel checkerboard mosaic icon
             let cell = side * 0.25;
             let gap = side * 0.035;
             let total = cell * 3.0 + gap * 2.0;
@@ -215,10 +223,8 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
         }
 
         ToolIcon::Blur => {
-            // Iconic Gaussian blur waterdrop with soft gradient rings
             let outer_col = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 95);
             let mid_col = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 175);
-            // Teardrop outline approximated cleanly
             let drop_pts = vec![
                 p(0.50, 0.10),
                 p(0.72, 0.38),
@@ -232,23 +238,17 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
                 p(0.28, 0.38),
             ];
             painter.add(Shape::closed_line(drop_pts, stroke));
-            // Inner soft blur circles
             painter.circle_filled(p(0.50, 0.62), side * 0.19, outer_col);
             painter.circle_filled(p(0.50, 0.62), side * 0.11, mid_col);
             painter.circle_filled(p(0.50, 0.62), side * 0.05, color);
         }
 
         ToolIcon::Text => {
-            // Crisp serif-style T
             let s = Stroke::new(sw * 1.15, color);
-            // Top bar
             painter.line_segment([p(0.16, 0.20), p(0.84, 0.20)], s);
-            // Top serifs
             painter.line_segment([p(0.16, 0.20), p(0.16, 0.31)], stroke);
             painter.line_segment([p(0.84, 0.20), p(0.84, 0.31)], stroke);
-            // Vertical stem
             painter.line_segment([p(0.50, 0.20), p(0.50, 0.84)], s);
-            // Bottom foot serif
             painter.line_segment([p(0.36, 0.84), p(0.64, 0.84)], stroke);
         }
 
@@ -264,11 +264,9 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
         }
 
         ToolIcon::Move => {
-            // 4-way move arrows
             let s = Stroke::new(sw * 0.95, color);
             painter.line_segment([p(0.50, 0.14), p(0.50, 0.86)], s);
             painter.line_segment([p(0.14, 0.50), p(0.86, 0.50)], s);
-            // Arrow heads
             painter.add(Shape::line(vec![p(0.37, 0.26), p(0.50, 0.12), p(0.63, 0.26)], s));
             painter.add(Shape::line(vec![p(0.37, 0.74), p(0.50, 0.88), p(0.63, 0.74)], s));
             painter.add(Shape::line(vec![p(0.26, 0.37), p(0.12, 0.50), p(0.26, 0.63)], s));
@@ -276,7 +274,6 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
         }
 
         ToolIcon::Eraser => {
-            // Slanted eraser block + bottom wipe line
             let poly = vec![
                 p(0.26, 0.80),
                 p(0.14, 0.66),
@@ -285,14 +282,11 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
                 p(0.52, 0.80),
             ];
             painter.add(Shape::closed_line(poly, stroke));
-            // Divider across eraser body
             painter.line_segment([p(0.38, 0.40), p(0.66, 0.65)], Stroke::new(sw * 0.9, color));
-            // Bottom baseline
             painter.line_segment([p(0.20, 0.82), p(0.86, 0.82)], stroke);
         }
 
         ToolIcon::Undo => {
-            // Sleek curved undo arrow
             let pts = vec![
                 p(0.22, 0.42),
                 p(0.62, 0.42),
@@ -310,7 +304,6 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
         }
 
         ToolIcon::Redo => {
-            // Mirror of Undo
             let pts = vec![
                 p(0.78, 0.42),
                 p(0.38, 0.42),
@@ -328,7 +321,6 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
         }
 
         ToolIcon::Save => {
-            // Floppy disk with top bevel + shutter + bottom label
             let outer = vec![
                 p(0.16, 0.14),
                 p(0.70, 0.14),
@@ -337,19 +329,14 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
                 p(0.16, 0.86),
             ];
             painter.add(Shape::closed_line(outer, stroke));
-            // Top metal shutter
             let shutter = Rect::from_min_max(p(0.30, 0.14), p(0.64, 0.38));
             painter.rect_stroke(shutter, CornerRadius::ZERO, Stroke::new(sw * 0.85, color), StrokeKind::Middle);
-            // Bottom label area
             let label = Rect::from_min_max(p(0.28, 0.56), p(0.74, 0.86));
             painter.rect_stroke(label, CornerRadius::ZERO, Stroke::new(sw * 0.85, color), StrokeKind::Middle);
         }
 
         ToolIcon::Pin => {
-            // Iconic diagonal pushpin (Snipaste signature)
-            // Pin cap
             painter.line_segment([p(0.56, 0.14), p(0.86, 0.44)], Stroke::new(sw * 1.25, color));
-            // Pin body trapezoid
             let body = vec![
                 p(0.62, 0.20),
                 p(0.80, 0.38),
@@ -357,9 +344,7 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
                 p(0.42, 0.38),
             ];
             painter.add(Shape::convex_polygon(body, color, Stroke::NONE));
-            // Flange bar
             painter.line_segment([p(0.32, 0.36), p(0.64, 0.68)], Stroke::new(sw * 1.35, color));
-            // Needle
             painter.line_segment([p(0.44, 0.56), p(0.16, 0.84)], Stroke::new(sw * 1.15, color));
         }
 
@@ -375,6 +360,52 @@ pub fn paint_icon(painter: &egui::Painter, bounds: Rect, icon: ToolIcon, color: 
                 vec![p(0.16, 0.52), p(0.40, 0.76), p(0.84, 0.26)],
                 s,
             ));
+        }
+
+        ToolIcon::Sun => {
+            painter.circle_stroke(c, side * 0.22, stroke);
+            for i in 0..8 {
+                let a = (i as f32 / 8.0) * std::f32::consts::TAU;
+                let p0 = Pos2::new(c.x + side * 0.33 * a.cos(), c.y + side * 0.33 * a.sin());
+                let p1 = Pos2::new(c.x + side * 0.45 * a.cos(), c.y + side * 0.45 * a.sin());
+                painter.line_segment([p0, p1], stroke);
+            }
+        }
+
+        ToolIcon::Moon => {
+            let pts = vec![
+                p(0.62, 0.14),
+                p(0.44, 0.18),
+                p(0.28, 0.30),
+                p(0.20, 0.48),
+                p(0.24, 0.68),
+                p(0.38, 0.82),
+                p(0.58, 0.86),
+                p(0.76, 0.78),
+                p(0.84, 0.66),
+                p(0.66, 0.68),
+                p(0.50, 0.58),
+                p(0.44, 0.42),
+                p(0.50, 0.24),
+            ];
+            painter.add(Shape::closed_line(pts, stroke));
+        }
+
+        ToolIcon::Snip => {
+            // Viewfinder crop corners
+            painter.add(Shape::line(vec![p(0.14, 0.36), p(0.14, 0.14), p(0.36, 0.14)], stroke));
+            painter.add(Shape::line(vec![p(0.64, 0.14), p(0.86, 0.14), p(0.86, 0.36)], stroke));
+            painter.add(Shape::line(vec![p(0.86, 0.64), p(0.86, 0.86), p(0.64, 0.86)], stroke));
+            painter.add(Shape::line(vec![p(0.36, 0.86), p(0.14, 0.86), p(0.14, 0.64)], stroke));
+            painter.line_segment([p(0.36, 0.50), p(0.64, 0.50)], Stroke::new(sw * 0.9, color));
+            painter.line_segment([p(0.50, 0.36), p(0.50, 0.64)], Stroke::new(sw * 0.9, color));
+        }
+
+        ToolIcon::Copy => {
+            let back = Rect::from_min_max(p(0.14, 0.14), p(0.64, 0.68));
+            painter.rect_stroke(back, CornerRadius::same(2), stroke, StrokeKind::Middle);
+            let front = Rect::from_min_max(p(0.36, 0.32), p(0.86, 0.86));
+            painter.rect_stroke(front, CornerRadius::same(2), stroke, StrokeKind::Middle);
         }
     }
 }

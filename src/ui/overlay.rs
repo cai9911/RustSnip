@@ -3,7 +3,8 @@ use crate::capture::{DetectedTarget, HistoryEntry, PhysRect, ScreenCapture};
 use crate::config::AppConfig;
 use crate::platform::{self, ElementScanner};
 use crate::ui::icons::{tool_icon_button, toolbar_divider, ToolIcon};
-use crate::ui::{paint_annotations_on_canvas, rgba_to_color_image, ACCENT_CYAN, TOOLBAR_BG, TOOLBAR_BORDER};
+use crate::ui::theme::{apply_theme, ThemePalette};
+use crate::ui::{paint_annotations_on_canvas, rgba_to_color_image, ACCENT_CYAN};
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Order, Pos2, Rect, Sense, Stroke,
     StrokeKind, TextureHandle, TextureOptions, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
@@ -252,6 +253,8 @@ impl SnipOverlay {
         config: &AppConfig,
         history: &[HistoryEntry],
     ) -> OverlayOutcome {
+        apply_theme(ctx, config.theme);
+        let palette = ThemePalette::from_mode(config.theme);
         let mut outcome = OverlayOutcome::None;
         let now = ctx.input(|i| i.time);
 
@@ -546,7 +549,7 @@ impl SnipOverlay {
                 if show_mag {
                     if let Some(p_img) = pointer_img {
                         let p_ui = img_to_ui(p_img);
-                        self.paint_magnifier(&painter, screen_rect, p_ui, p_img, config);
+                        self.paint_magnifier(&painter, screen_rect, p_ui, p_img, config, &palette);
                     }
                 }
 
@@ -572,15 +575,15 @@ impl SnipOverlay {
                     let galley = painter.layout_no_wrap(
                         hint.to_owned(),
                         FontId::proportional(12.5),
-                        Color32::from_rgb(235, 240, 248),
+                        palette.text_primary,
                     );
                     let rect = Rect::from_center_size(
                         Pos2::new(screen_rect.center().x, screen_rect.min.y + 22.0),
                         galley.size() + Vec2::new(22.0, 10.0),
                     );
-                    painter.rect_filled(rect, 6.0, TOOLBAR_BG);
-                    painter.rect_stroke(rect, 6.0, Stroke::new(1.0_f32, TOOLBAR_BORDER), StrokeKind::Outside);
-                    painter.galley(rect.min + Vec2::new(11.0, 5.0), galley, Color32::WHITE);
+                    painter.rect_filled(rect, 7.0, palette.toolbar_bg);
+                    painter.rect_stroke(rect, 7.0, Stroke::new(1.0_f32, palette.toolbar_border), StrokeKind::Outside);
+                    painter.galley(rect.min + Vec2::new(11.0, 5.0), galley, palette.text_primary);
                 }
 
                 // 10. Toast notification
@@ -605,7 +608,7 @@ impl SnipOverlay {
             });
 
         // 11. Inline text input popup
-        self.show_inline_text_editor(ctx, img_to_ui, ui_scale);
+        self.show_inline_text_editor(ctx, img_to_ui, ui_scale, &palette);
 
         // 12. Floating Snipaste Toolbar when selection exists and not actively dragging selection
         if let Some(sel) = self.selection {
@@ -614,7 +617,7 @@ impl SnipOverlay {
                 DragMode::Selecting { .. } | DragMode::MovingSelection { .. } | DragMode::Resizing { .. }
             ) {
                 let sel_ui = phys_to_ui_rect(sel);
-                if let Some(tb_outcome) = self.show_floating_toolbar(ctx, screen_rect, sel_ui) {
+                if let Some(tb_outcome) = self.show_floating_toolbar(ctx, screen_rect, sel_ui, &palette) {
                     outcome = tb_outcome;
                 }
             }
@@ -1291,6 +1294,7 @@ impl SnipOverlay {
         ctx: &egui::Context,
         img_to_ui: impl Fn([f32; 2]) -> Pos2,
         ui_scale: f32,
+        palette: &ThemePalette,
     ) {
         let mut commit = false;
         let mut cancel = false;
@@ -1310,9 +1314,9 @@ impl SnipOverlay {
                 .fixed_pos(ui_pos)
                 .show(ctx, |ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(20, 22, 28, 225))
-                        .stroke(Stroke::new(1.5_f32, ACCENT_CYAN))
-                        .corner_radius(4.0)
+                        .fill(palette.toolbar_bg)
+                        .stroke(Stroke::new(1.5_f32, palette.accent))
+                        .corner_radius(6.0)
                         .inner_margin(6.0)
                         .show(ui, |ui| {
                             let te = egui::TextEdit::multiline(&mut draft.text)
@@ -1372,6 +1376,7 @@ impl SnipOverlay {
         ctx: &egui::Context,
         screen_rect: Rect,
         sel_ui: Rect,
+        palette: &ThemePalette,
     ) -> Option<OverlayOutcome> {
         let mut outcome = None;
         let show_subrow = self.tool.is_drawing() && self.tool != AnnotationTool::Eraser;
@@ -1395,9 +1400,9 @@ impl SnipOverlay {
             .fixed_pos(Pos2::new(x, y))
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(TOOLBAR_BG)
-                    .stroke(Stroke::new(1.0_f32, TOOLBAR_BORDER))
-                    .corner_radius(CornerRadius::same(8))
+                    .fill(palette.toolbar_bg)
+                    .stroke(Stroke::new(1.0_f32, palette.toolbar_border))
+                    .corner_radius(CornerRadius::same(9))
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(3.0, 6.0);
@@ -1414,13 +1419,13 @@ impl SnipOverlay {
                             ];
                             for (t, icon, tip) in shape_tools {
                                 let selected = self.tool == t;
-                                if tool_icon_button(ui, icon, selected, true, None, None, tip).clicked() {
+                                if tool_icon_button(ui, palette, icon, selected, true, None, None, tip).clicked() {
                                     self.tool = if selected { AnnotationTool::None } else { t };
                                     self.selected_annotation = None;
                                 }
                             }
 
-                            toolbar_divider(ui);
+                            toolbar_divider(ui, palette);
 
                             let effect_tools = [
                                 (AnnotationTool::Mosaic, ToolIcon::Mosaic, "马赛克 (7)"),
@@ -1430,13 +1435,13 @@ impl SnipOverlay {
                             ];
                             for (t, icon, tip) in effect_tools {
                                 let selected = self.tool == t;
-                                if tool_icon_button(ui, icon, selected, true, None, None, tip).clicked() {
+                                if tool_icon_button(ui, palette, icon, selected, true, None, None, tip).clicked() {
                                     self.tool = if selected { AnnotationTool::None } else { t };
                                     self.selected_annotation = None;
                                 }
                             }
 
-                            toolbar_divider(ui);
+                            toolbar_divider(ui, palette);
 
                             let edit_tools = [
                                 (AnnotationTool::Select, ToolIcon::Move, "选中并移动标注 (V)"),
@@ -1444,7 +1449,7 @@ impl SnipOverlay {
                             ];
                             for (t, icon, tip) in edit_tools {
                                 let selected = self.tool == t;
-                                if tool_icon_button(ui, icon, selected, true, None, None, tip).clicked() {
+                                if tool_icon_button(ui, palette, icon, selected, true, None, None, tip).clicked() {
                                     self.tool = if selected { AnnotationTool::None } else { t };
                                     self.selected_annotation = None;
                                 }
@@ -1452,6 +1457,7 @@ impl SnipOverlay {
 
                             if tool_icon_button(
                                 ui,
+                                palette,
                                 ToolIcon::Undo,
                                 false,
                                 self.stack.can_undo(),
@@ -1467,6 +1473,7 @@ impl SnipOverlay {
 
                             if tool_icon_button(
                                 ui,
+                                palette,
                                 ToolIcon::Redo,
                                 false,
                                 self.stack.can_redo(),
@@ -1480,10 +1487,11 @@ impl SnipOverlay {
                                 self.selected_annotation = None;
                             }
 
-                            toolbar_divider(ui);
+                            toolbar_divider(ui, palette);
 
                             if tool_icon_button(
                                 ui,
+                                palette,
                                 ToolIcon::Save,
                                 false,
                                 true,
@@ -1506,10 +1514,11 @@ impl SnipOverlay {
 
                             if tool_icon_button(
                                 ui,
+                                palette,
                                 ToolIcon::Pin,
                                 false,
                                 true,
-                                Some(Color32::from_rgb(2, 132, 199)),
+                                Some(palette.accent),
                                 Some(Color32::WHITE),
                                 "贴图到屏幕置顶 (F3 / Ctrl+T)",
                             )
@@ -1526,11 +1535,12 @@ impl SnipOverlay {
 
                             if tool_icon_button(
                                 ui,
+                                palette,
                                 ToolIcon::Cancel,
                                 false,
                                 true,
                                 None,
-                                Some(Color32::from_rgb(248, 113, 113)),
+                                Some(palette.danger),
                                 "取消截屏 (Esc / 右键)",
                             )
                             .clicked()
@@ -1540,10 +1550,11 @@ impl SnipOverlay {
 
                             if tool_icon_button(
                                 ui,
+                                palette,
                                 ToolIcon::Confirm,
                                 false,
                                 true,
-                                Some(Color32::from_rgb(16, 185, 129)),
+                                Some(palette.success),
                                 Some(Color32::WHITE),
                                 "完成并复制到剪贴板 (Enter / 双击 / Ctrl+C)",
                             )
@@ -1567,7 +1578,7 @@ impl SnipOverlay {
                                     egui::RichText::new(self.tool.name())
                                         .size(12.0)
                                         .strong()
-                                        .color(ACCENT_CYAN),
+                                        .color(palette.accent),
                                 );
                                 ui.add_space(4.0);
 
@@ -1586,7 +1597,6 @@ impl SnipOverlay {
                                             ui.add(egui::Slider::new(&mut self.font_size, 12.0..=64.0).fixed_decimals(0));
                                             ui.checkbox(&mut self.text_with_bg, "底色");
                                         } else {
-                                            // Snipaste-style visual thickness dots
                                             for (tip, w, dot_r) in [
                                                 ("细 (2px)", 2.0_f32, 2.5_f32),
                                                 ("中 (4px)", 4.0_f32, 4.0_f32),
@@ -1602,19 +1612,19 @@ impl SnipOverlay {
                                                     ui.painter().rect_filled(
                                                         dot_rect,
                                                         CornerRadius::same(4),
-                                                        Color32::from_rgba_unmultiplied(14, 165, 233, 60),
+                                                        palette.accent_soft,
                                                     );
                                                 } else if dot_resp.hovered() {
                                                     ui.painter().rect_filled(
                                                         dot_rect,
                                                         CornerRadius::same(4),
-                                                        Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                                                        palette.toolbar_hover_bg,
                                                     );
                                                 }
                                                 let dot_col = if active {
-                                                    ACCENT_CYAN
+                                                    palette.accent
                                                 } else {
-                                                    Color32::from_rgb(205, 214, 228)
+                                                    palette.toolbar_icon
                                                 };
                                                 ui.painter().circle_filled(dot_rect.center(), dot_r, dot_col);
                                                 if dot_resp.on_hover_text(tip).clicked() {
@@ -1630,7 +1640,7 @@ impl SnipOverlay {
                                             }
                                         }
 
-                                        toolbar_divider(ui);
+                                        toolbar_divider(ui, palette);
 
                                         // Circular Snipaste color swatches
                                         for col in PALETTE_COLORS {
@@ -1643,16 +1653,21 @@ impl SnipOverlay {
                                             let center = rect.center();
                                             ui.painter().circle_filled(center, 6.8, c32);
                                             if is_sel {
+                                                let ring_col = if palette.is_dark {
+                                                    Color32::WHITE
+                                                } else {
+                                                    palette.accent
+                                                };
                                                 ui.painter().circle_stroke(
                                                     center,
                                                     8.5,
-                                                    Stroke::new(1.8_f32, Color32::WHITE),
+                                                    Stroke::new(1.8_f32, ring_col),
                                                 );
                                             } else {
                                                 ui.painter().circle_stroke(
                                                     center,
                                                     6.8,
-                                                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+                                                    Stroke::new(1.0_f32, palette.toolbar_border),
                                                 );
                                             }
                                             if resp.clicked() {
@@ -1676,6 +1691,7 @@ impl SnipOverlay {
         cursor_ui: Pos2,
         cursor_img: [f32; 2],
         config: &AppConfig,
+        palette: &ThemePalette,
     ) {
         let grid_n: i32 = 15; // 15x15 pixels
         let half = grid_n / 2;
@@ -1696,8 +1712,8 @@ impl SnipOverlay {
         origin.y = origin.y.clamp(screen_rect.min.y + 4.0, screen_rect.max.y - box_h - 4.0);
 
         let outer = Rect::from_min_size(origin, Vec2::new(box_w, box_h));
-        painter.rect_filled(outer, 6.0, Color32::from_rgba_unmultiplied(18, 20, 26, 240));
-        painter.rect_stroke(outer, 6.0, Stroke::new(1.5_f32, TOOLBAR_BORDER), StrokeKind::Outside);
+        painter.rect_filled(outer, 7.0, palette.toolbar_bg);
+        painter.rect_stroke(outer, 7.0, Stroke::new(1.5_f32, palette.toolbar_border), StrokeKind::Outside);
 
         let cx = cursor_img[0].floor() as i32;
         let cy = cursor_img[1].floor() as i32;
@@ -1720,7 +1736,7 @@ impl SnipOverlay {
         // Crosshair lines through center pixel
         let center_x = grid_origin.x + half as f32 * cell_sz;
         let center_y = grid_origin.y + half as f32 * cell_sz;
-        let cross_col = Color32::from_rgba_unmultiplied(14, 165, 233, 180);
+        let cross_col = Color32::from_rgba_unmultiplied(14, 165, 233, 200);
         painter.rect_filled(
             Rect::from_min_size(Pos2::new(grid_origin.x, center_y), Vec2::new(grid_px, cell_sz)),
             0.0,
@@ -1743,21 +1759,25 @@ impl SnipOverlay {
         let color_str = format_color(center_rgba, self.color_hex_mode, config.copy_color_uppercase);
         let info_top = grid_origin.y + grid_px + 5.0;
 
-        // Swatch
         let swatch_rect = Rect::from_min_size(Pos2::new(origin.x + 8.0, info_top + 2.0), Vec2::splat(14.0));
         painter.rect_filled(
             swatch_rect,
             3.0,
             Color32::from_rgb(center_rgba[0], center_rgba[1], center_rgba[2]),
         );
-        painter.rect_stroke(swatch_rect, 3.0, Stroke::new(1.0_f32, Color32::WHITE), StrokeKind::Outside);
+        painter.rect_stroke(
+            swatch_rect,
+            3.0,
+            Stroke::new(1.0_f32, palette.toolbar_border),
+            StrokeKind::Outside,
+        );
 
         painter.text(
             Pos2::new(origin.x + 28.0, info_top + 2.0),
             Align2::LEFT_TOP,
             color_str,
             FontId::monospace(11.5),
-            Color32::WHITE,
+            palette.text_primary,
         );
 
         painter.text(
@@ -1765,7 +1785,7 @@ impl SnipOverlay {
             Align2::LEFT_TOP,
             format!("POS: ({}, {})", cx + self.capture.origin_x, cy + self.capture.origin_y),
             FontId::monospace(10.5),
-            Color32::from_rgb(175, 185, 200),
+            palette.text_muted,
         );
 
         painter.text(
@@ -1773,7 +1793,7 @@ impl SnipOverlay {
             Align2::LEFT_TOP,
             "C 复制色值  Tab 切换",
             FontId::proportional(10.5),
-            Color32::from_rgb(125, 195, 240),
+            palette.accent,
         );
     }
 }
