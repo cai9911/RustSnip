@@ -488,24 +488,20 @@ impl PinWindow {
                     }
                 }
 
-                // Context menu (right-click)
+                // Context menu (right-click) — clean labels + right-aligned shortcuts (zero emoji tofu boxes)
                 resp.context_menu(|ui| {
-                    ui.set_min_width(190.0);
-                    if ui.button("📋 复制图片 (Ctrl+C)").clicked() {
+                    ui.set_min_width(210.0);
+                    if pin_menu_item(ui, &palette, "复制图片", "Ctrl+C", false).clicked() {
                         action = PinAction::CopyImage(self.current_export_image(font));
                         ui.close_menu();
                     }
-                    if ui.button("💾 保存图片 (Ctrl+S)").clicked() {
+                    if pin_menu_item(ui, &palette, "保存图片", "Ctrl+S", false).clicked() {
                         action = PinAction::SaveImage(self.current_export_image(font));
                         ui.close_menu();
                     }
                     ui.separator();
-                    let ann_label = if self.annotating {
-                        "✓ 完成标注 (Space)"
-                    } else {
-                        "✏ 贴图标注 (Space)"
-                    };
-                    if ui.button(ann_label).clicked() {
+                    let ann_label = if self.annotating { "完成标注" } else { "贴图标注" };
+                    if pin_menu_item(ui, &palette, ann_label, "Space", false).clicked() {
                         if self.annotating {
                             self.bake_annotations(font);
                             self.annotating = false;
@@ -517,29 +513,29 @@ impl PinWindow {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("↺ 逆时针旋转 90° (1)").clicked() {
+                    if pin_menu_item(ui, &palette, "逆时针旋转 90°", "1", false).clicked() {
                         self.rot_quarters = (self.rot_quarters + 3) % 4;
                         self.rebuild_transformed_image();
                         self.pending_resize = Some(self.desired_logical_size(ppp));
                         ui.close_menu();
                     }
-                    if ui.button("↻ 顺时针旋转 90° (2)").clicked() {
+                    if pin_menu_item(ui, &palette, "顺时针旋转 90°", "2", false).clicked() {
                         self.rot_quarters = (self.rot_quarters + 1) % 4;
                         self.rebuild_transformed_image();
                         self.pending_resize = Some(self.desired_logical_size(ppp));
                         ui.close_menu();
                     }
-                    if ui.button("⇄ 水平翻转 (3)").clicked() {
+                    if pin_menu_item(ui, &palette, "水平翻转", "3", false).clicked() {
                         self.flip_h = !self.flip_h;
                         self.rebuild_transformed_image();
                         ui.close_menu();
                     }
-                    if ui.button("⇅ 垂直翻转 (4)").clicked() {
+                    if pin_menu_item(ui, &palette, "垂直翻转", "4", false).clicked() {
                         self.flip_v = !self.flip_v;
                         self.rebuild_transformed_image();
                         ui.close_menu();
                     }
-                    if ui.button("🔍 重置缩放 100% (0)").clicked() {
+                    if pin_menu_item(ui, &palette, "重置缩放与透明度", "0", false).clicked() {
                         self.scale = 1.0;
                         self.opacity = 1.0;
                         self.pending_resize = Some(self.desired_logical_size(ppp));
@@ -547,26 +543,26 @@ impl PinWindow {
                     }
                     ui.separator();
                     let thumb_label = if self.thumbnail_mode {
-                        "↗ 还原贴图尺寸"
+                        "还原贴图尺寸"
                     } else {
-                        "🗕 缩略图模式 (Shift+双击)"
+                        "缩略图模式"
                     };
-                    if ui.button(thumb_label).clicked() {
+                    if pin_menu_item(ui, &palette, thumb_label, "Shift+双击", false).clicked() {
                         self.thumbnail_mode = !self.thumbnail_mode;
                         self.pending_resize = Some(self.desired_logical_size(ppp));
                         ui.close_menu();
                     }
                     let pt_label = if self.click_through {
-                        "🖱 关闭鼠标穿透"
+                        "关闭鼠标穿透"
                     } else {
-                        "👻 开启鼠标穿透 (F4)"
+                        "开启鼠标穿透"
                     };
-                    if ui.button(pt_label).clicked() {
+                    if pin_menu_item(ui, &palette, pt_label, "F4", false).clicked() {
                         self.click_through = !self.click_through;
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("✕ 关闭贴图 (Esc / 双击)").clicked() {
+                    if pin_menu_item(ui, &palette, "关闭贴图", "Esc / 双击", true).clicked() {
                         action = PinAction::Close;
                         ui.close_menu();
                     }
@@ -713,4 +709,49 @@ impl PinWindow {
             }
         }
     }
+}
+
+fn pin_menu_item(
+    ui: &mut egui::Ui,
+    palette: &ThemePalette,
+    label: &str,
+    shortcut: &str,
+    danger: bool,
+) -> egui::Response {
+    let w = ui.available_width().max(200.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 26.0), Sense::click());
+    if resp.hovered() {
+        let fill = if danger {
+            Color32::from_rgba_unmultiplied(
+                palette.danger.r(),
+                palette.danger.g(),
+                palette.danger.b(),
+                if palette.is_dark { 38 } else { 22 },
+            )
+        } else {
+            palette.toolbar_hover_bg
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    }
+
+    let label_col = if danger {
+        palette.danger
+    } else {
+        palette.text_primary
+    };
+    ui.painter().text(
+        Pos2::new(rect.min.x + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.5),
+        label_col,
+    );
+    ui.painter().text(
+        Pos2::new(rect.max.x - 10.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        shortcut,
+        FontId::monospace(11.0),
+        palette.text_muted,
+    );
+    resp
 }

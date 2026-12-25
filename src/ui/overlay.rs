@@ -2,7 +2,9 @@ use crate::annotation::{Annotation, AnnotationKind, AnnotationStack, AnnotationT
 use crate::capture::{DetectedTarget, HistoryEntry, PhysRect, ScreenCapture};
 use crate::config::AppConfig;
 use crate::platform::{self, ElementScanner};
-use crate::ui::icons::{tool_icon_button, toolbar_divider, ToolIcon};
+use crate::ui::icons::{
+    icon_label_button, tool_icon_button, toolbar_divider, PillButtonStyle, ToolIcon,
+};
 use crate::ui::theme::{apply_theme, ThemePalette};
 use crate::ui::{paint_annotations_on_canvas, rgba_to_color_image, ACCENT_CYAN};
 use egui::{
@@ -1316,33 +1318,60 @@ impl SnipOverlay {
                     egui::Frame::new()
                         .fill(palette.toolbar_bg)
                         .stroke(Stroke::new(1.5_f32, palette.accent))
-                        .corner_radius(6.0)
-                        .inner_margin(6.0)
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
                             let te = egui::TextEdit::multiline(&mut draft.text)
                                 .font(FontId::proportional(font_px))
                                 .text_color(text_col)
                                 .desired_rows(1)
-                                .desired_width(220.0)
-                                .hint_text("输入文字 (Ctrl+Enter 确认)");
+                                .desired_width(240.0)
+                                .hint_text("输入标注文字...");
                             let resp = ui.add(te);
                             if draft.request_focus {
                                 resp.request_focus();
                                 draft.request_focus = false;
                             }
 
+                            ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                if ui.small_button("✓ 确定").clicked()
-                                    || ctx.input(|i| {
-                                        i.key_pressed(Key::Enter)
-                                            && (i.modifiers.ctrl || i.modifiers.command)
-                                    })
-                                {
-                                    commit = true;
-                                }
-                                if ui.small_button("✕ 取消").clicked() {
-                                    cancel = true;
-                                }
+                                ui.label(
+                                    egui::RichText::new("Ctrl+Enter 确认 · Esc 取消")
+                                        .size(11.0)
+                                        .color(palette.text_muted),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        if icon_label_button(
+                                            ui,
+                                            palette,
+                                            ToolIcon::Confirm,
+                                            "确定",
+                                            PillButtonStyle::Success,
+                                        )
+                                        .clicked()
+                                            || ctx.input(|i| {
+                                                i.key_pressed(Key::Enter)
+                                                    && (i.modifiers.ctrl || i.modifiers.command)
+                                            })
+                                        {
+                                            commit = true;
+                                        }
+                                        if icon_label_button(
+                                            ui,
+                                            palette,
+                                            ToolIcon::Cancel,
+                                            "取消",
+                                            PillButtonStyle::DangerSubtle,
+                                        )
+                                        .clicked()
+                                        {
+                                            cancel = true;
+                                        }
+                                    },
+                                );
                             });
                         });
                 });

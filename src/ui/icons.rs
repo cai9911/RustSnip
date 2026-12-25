@@ -95,6 +95,96 @@ pub fn toolbar_divider(ui: &mut Ui, palette: &ThemePalette) {
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PillButtonStyle {
+    Success,
+    DangerSubtle,
+}
+
+/// Crisp vector-icon + label pill button (guaranteed zero missing-glyph tofu boxes).
+pub fn icon_label_button(
+    ui: &mut Ui,
+    palette: &ThemePalette,
+    icon: ToolIcon,
+    label: &str,
+    style: PillButtonStyle,
+) -> Response {
+    let fg = match style {
+        PillButtonStyle::Success => Color32::WHITE,
+        PillButtonStyle::DangerSubtle => palette.text_secondary,
+    };
+    let icon_col = match style {
+        PillButtonStyle::Success => Color32::WHITE,
+        PillButtonStyle::DangerSubtle => palette.danger,
+    };
+
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), fg);
+    let size = Vec2::new(galley.size().x + 34.0, 26.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+
+    let (bg, border) = match style {
+        PillButtonStyle::Success => {
+            let fill = if resp.is_pointer_button_down_on() {
+                adjust_brightness(palette.success, -16)
+            } else if resp.hovered() {
+                adjust_brightness(palette.success, if palette.is_dark { 14 } else { -10 })
+            } else {
+                palette.success
+            };
+            (fill, None)
+        }
+        PillButtonStyle::DangerSubtle => {
+            let fill = if resp.hovered() {
+                Color32::from_rgba_unmultiplied(
+                    palette.danger.r(),
+                    palette.danger.g(),
+                    palette.danger.b(),
+                    if palette.is_dark { 36 } else { 22 },
+                )
+            } else {
+                palette.button_subtle_bg
+            };
+            let b = if resp.hovered() {
+                palette.danger
+            } else {
+                palette.toolbar_border
+            };
+            (fill, Some(b))
+        }
+    };
+
+    ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
+    if let Some(b) = border {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0_f32, b),
+            StrokeKind::Inside,
+        );
+    }
+
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(rect.min.x + 14.0, rect.center().y),
+        Vec2::splat(13.0),
+    );
+    paint_icon(ui.painter(), icon_rect, icon, icon_col);
+
+    let text_pos = Pos2::new(
+        rect.min.x + 25.0,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    let text_col = if style == PillButtonStyle::DangerSubtle && resp.hovered() {
+        palette.danger
+    } else {
+        fg
+    };
+    ui.painter().galley(text_pos, galley, text_col);
+
+    resp
+}
+
 /// Paint the RustSnip brand badge emblem (sky-blue rounded tile with crop corners & amber pin dot).
 pub fn paint_brand_logo(painter: &egui::Painter, rect: Rect) {
     let side = rect.width().min(rect.height());
