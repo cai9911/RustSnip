@@ -236,6 +236,11 @@ impl SnipOverlay {
             }
 
             outcome = self.ui_contents(ctx, config, history);
+            if !matches!(outcome, OverlayOutcome::None) {
+                platform::hide_window_by_title(OVERLAY_WINDOW_TITLE);
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
         });
 
         outcome

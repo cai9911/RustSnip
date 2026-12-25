@@ -68,6 +68,16 @@ pub fn position_overlay_window_physical(title: &str, rect: PhysRect) -> bool {
     }
 }
 
+/// Immediately hide an overlay HWND so modal dialogs (e.g. Ctrl+S Save) are never covered.
+pub fn hide_window_by_title(title: &str) {
+    #[cfg(windows)]
+    windows::hide_window_by_title(title);
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+    }
+}
+
 /// Apply platform click-through style to a pin window if needed (egui MousePassthrough handles macOS).
 pub fn set_window_click_through_by_title(title: &str, enabled: bool) {
     #[cfg(windows)]
@@ -132,6 +142,16 @@ pub fn acquire_single_instance(signal_existing: bool) -> Option<SingleInstanceGu
         let _ = signal_existing;
         Some(SingleInstanceGuard {})
     }
+}
+
+#[cfg(all(test, windows))]
+pub(crate) fn acquire_single_instance_for_test(
+    mutex_name: &str,
+    event_name: &str,
+    signal_existing: bool,
+) -> Option<SingleInstanceGuard> {
+    windows::acquire_single_instance_with_names(mutex_name, event_name, signal_existing)
+        .map(|inner| SingleInstanceGuard { _inner: inner })
 }
 
 pub fn poll_activate_signal() -> bool {

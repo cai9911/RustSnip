@@ -966,12 +966,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn test_single_instance_lock_and_wakeup() {
-        let g1 = crate::platform::acquire_single_instance(false);
+        let pid = std::process::id();
+        let m = format!(r"Local\RustSnip_TestMutex_{pid}");
+        let e = format!(r"Local\RustSnip_TestEvent_{pid}");
+
+        let g1 = crate::platform::acquire_single_instance_for_test(&m, &e, false);
         assert!(g1.is_some(), "First instance lock should succeed");
         assert!(!crate::platform::poll_activate_signal());
 
         // Second acquisition should fail and signal the first instance
-        let g2 = crate::platform::acquire_single_instance(true);
+        let g2 = crate::platform::acquire_single_instance_for_test(&m, &e, true);
         assert!(g2.is_none(), "Second instance lock must be rejected");
         assert!(
             crate::platform::poll_activate_signal(),
@@ -982,7 +986,7 @@ mod tests {
 
         drop(g1);
         // After dropping first guard, acquiring again should succeed
-        let g3 = crate::platform::acquire_single_instance(false);
+        let g3 = crate::platform::acquire_single_instance_for_test(&m, &e, false);
         assert!(g3.is_some());
     }
 }

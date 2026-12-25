@@ -29,6 +29,8 @@ pub struct RustSnipApp {
     panel: MainPanel,
     overlay: Option<SnipOverlay>,
     pending_snip_at: Option<Instant>,
+    /// Deferred native save dialog so fullscreen overlay finishes closing first (prevents black screen covering dialog).
+    pending_save: Option<(RgbaImage, bool, Instant)>,
 
     pins: Vec<PinWindow>,
     pins_hidden: bool,
@@ -63,6 +65,7 @@ impl RustSnipApp {
             panel: MainPanel::default(),
             overlay: None,
             pending_snip_at: None,
+            pending_save: None,
             pins: Vec::new(),
             pins_hidden: false,
             next_pin_id: 1,
@@ -288,6 +291,15 @@ impl eframe::App for RustSnipApp {
             }
         }
 
+        if let Some((img, quick_save, ready_at)) = self.pending_save.take() {
+            if self.overlay.is_none() && Instant::now() >= ready_at {
+                self.save_image_interactive(&img, quick_save);
+            } else {
+                self.pending_save = Some((img, quick_save, ready_at));
+                ctx.request_repaint_after(Duration::from_millis(20));
+            }
+        }
+
         if self.should_quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -336,7 +348,14 @@ impl eframe::App for RustSnipApp {
                 } => {
                     if let Some(img) = self.export_selection(&capture, selection, &annotations) {
                         self.record_history(capture, selection, annotations, &img);
-                        self.save_image_interactive(&img, quick_save);
+                        if quick_save {
+                            self.save_image_interactive(&img, true);
+                        } else {
+                            // Defer native file dialog until overlay viewport is fully closed and hidden
+                            self.pending_save =
+                                Some((img, false, Instant::now() + Duration::from_millis(60)));
+                            ctx.request_repaint_after(Duration::from_millis(20));
+                        }
                     }
                 }
                 OverlayOutcome::FinishPin {
@@ -367,8 +386,10 @@ impl eframe::App for RustSnipApp {
             for idx in to_close.into_iter().rev() {
                 self.pins.remove(idx);
             }
-            for img in to_save {
-                self.save_image_interactive(&img, false);
+            if let Some(img) = to_save.into_iter().next() {
+                self.pending_save =
+                    Some((img, false, Instant::now() + Duration::from_millis(40)));
+                ctx.request_repaint_after(Duration::from_millis(20));
             }
         }
 

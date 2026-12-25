@@ -45,10 +45,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, FindWindowW, GetClassNameW, GetCursorPos,
     GetLayeredWindowAttributes, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SetCursorPos, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
-    HWND_TOPMOST, LWA_ALPHA, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    IsWindowVisible, SetCursorPos, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+    GWL_STYLE, HWND_TOPMOST, LWA_ALPHA, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 
 pub fn init_dpi_awareness() {
@@ -523,6 +524,16 @@ pub fn position_overlay_window_physical(title: &str, rect: PhysRect) -> bool {
     }
 }
 
+pub fn hide_window_by_title(title: &str) {
+    let wide = to_wide(title);
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
 pub fn set_window_click_through_by_title(title: &str, enabled: bool) {
     let wide = to_wide(title);
     unsafe {
@@ -875,8 +886,16 @@ impl Drop for SingleInstanceGuard {
 /// Acquire a process-wide single-instance mutex.
 /// Returns `None` if another RustSnip instance is already running (and optionally wakes it up).
 pub fn acquire_single_instance(signal_existing: bool) -> Option<SingleInstanceGuard> {
-    let mutex_name = to_wide(SINGLE_INSTANCE_MUTEX);
-    let event_name = to_wide(ACTIVATE_EVENT_NAME);
+    acquire_single_instance_with_names(SINGLE_INSTANCE_MUTEX, ACTIVATE_EVENT_NAME, signal_existing)
+}
+
+pub(crate) fn acquire_single_instance_with_names(
+    mutex_str: &str,
+    event_str: &str,
+    signal_existing: bool,
+) -> Option<SingleInstanceGuard> {
+    let mutex_name = to_wide(mutex_str);
+    let event_name = to_wide(event_str);
 
     unsafe {
         let mutex = CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr());
