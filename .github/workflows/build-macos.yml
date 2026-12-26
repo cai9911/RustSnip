@@ -6,6 +6,9 @@ on:
     branches: [ main, master ]
     tags: [ 'v*' ]
 
+permissions:
+  contents: write
+
 jobs:
   build-macos:
     name: macOS Universal (Apple Silicon + Intel)
@@ -57,8 +60,58 @@ jobs:
       - name: Build Windows release executable
         run: cargo build --release
 
+      - name: Package versioned Windows executable
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
+          Copy-Item target/release/rustsnip.exe "dist/windows/RustSnip-$ver-windows-x64.exe"
+
       - name: Upload Windows build artifact
         uses: actions/upload-artifact@v4
         with:
           name: RustSnip-windows-x64
-          path: target/release/rustsnip.exe
+          path: dist/windows/*.exe
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [ build-macos, build-windows ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## RustSnip — 跨平台截图、标注与贴图工具（Rust + egui）
+
+          参考 Snipaste 设计的轻量级截图与置顶贴图工具，支持 Windows 与 macOS（Apple Silicon M1–M4 & Intel 通用包）。
+
+          ### 核心功能
+          - **智能截图（`F1`）**：多屏高 DPI 截屏、窗口与 UI 元素自动追踪（单击锁定整窗、滚轮切换子元素层级）、15×15 像素级放大镜与取色器（`C` 复制 / `Tab` 切换 HEX·RGB）、方向键 1px 微调、历史截图回放（`,` / `.`）。
+          - **全套标注与矢量图标栏**：矩形、椭圆、直线、渐细箭头、画笔、荧光马克笔、实时马赛克、高斯模糊、中文文字标注、自动序号徽章、移动标注、橡皮擦、多步撤销/重做，所见即所得抗锯齿导出。
+          - **置顶贴图（`F3`）**：支持直接贴图当前截屏选区/悬停窗口或剪贴板图片/纯文本/颜色值；支持滚轮缩放、`Ctrl+滚轮` 调透明度、`1`/`2`/`3`/`4` 旋转翻转、`Space` 贴图内直接标注、`Shift+双击` 缩略图模式、`F4` 鼠标穿透及 `Shift+F3` 全局显隐。
+          - **托盘常驻与外观**：单实例运行（重复启动自动唤醒主面板）、开机自动启动配置、全新**亮色 / 暗色双主题**一键切换。
+
+          ### 下载说明
+          - **Windows (x64)**：下载 `RustSnip-*-windows-x64.exe` 直接双击运行（单文件绿色版，无需安装）。
+          - **macOS (Apple Silicon & Intel 通用)**：下载 `RustSnip-*-macos-universal.dmg`（或 `.zip`），拖入「应用程序」后运行；首次使用请在「系统设置 → 隐私与安全性」中授予「录屏与系统录音」与「辅助功能」权限。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "RustSnip $TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release-assets/* --title "RustSnip $TAG" --notes-file release-notes.md
+          fi
