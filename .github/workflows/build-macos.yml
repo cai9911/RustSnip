@@ -92,6 +92,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           cat > release-notes.md <<'EOF'
           ## RustSnip — 跨平台截图、标注与贴图工具（Rust + egui）
@@ -109,9 +110,9 @@ jobs:
           - **macOS (Apple Silicon & Intel 通用)**：下载 `RustSnip-*-macos-universal.dmg`（或 `.zip`），拖入「应用程序」后运行；首次使用请在「系统设置 → 隐私与安全性」中授予「录屏与系统录音」与「辅助功能」权限。
           EOF
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --title "RustSnip $TAG" --notes-file release-notes.md
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* -R "$REPO" --clobber
+            gh release edit "$TAG" -R "$REPO" --title "RustSnip $TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" release-assets/* --title "RustSnip $TAG" --notes-file release-notes.md
+            gh release create "$TAG" release-assets/* -R "$REPO" --title "RustSnip $TAG" --notes-file release-notes.md
           fi
