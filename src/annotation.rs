@@ -298,7 +298,7 @@ impl AnnotationStack {
 
     pub fn snapshot_for_undo(&mut self) {
         self.undo_snapshots.push(self.items.clone());
-        if self.undo_snapshots.len() > 80 {
+        if self.undo_snapshots.len() > 30 {
             self.undo_snapshots.remove(0);
         }
         self.redo_snapshots.clear();
@@ -353,6 +353,7 @@ impl AnnotationStack {
         if !self.items.is_empty() {
             self.snapshot_for_undo();
             self.items.clear();
+            self.items.shrink_to_fit();
         }
     }
 

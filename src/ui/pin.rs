@@ -1,11 +1,11 @@
 use crate::annotation::{Annotation, AnnotationKind, AnnotationStack, AnnotationTool, PALETTE_COLORS};
 use crate::config::AppConfig;
 use crate::platform;
-use crate::render::{composite_annotations, transform_image};
+use crate::render::{composite_annotations, composite_annotations_owned};
 use crate::ui::icons::{tool_icon_button, toolbar_divider, ToolIcon};
 use crate::ui::theme::{apply_theme, ThemePalette};
 use crate::ui::{paint_annotations_on_canvas, rgba_to_color_image};
-use ab_glyph::FontVec;
+use ab_glyph::FontRef;
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Order, Pos2, Rect, Sense, Stroke,
     StrokeKind, TextureHandle, TextureOptions, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
@@ -22,17 +22,15 @@ pub enum PinAction {
 
 pub struct PinWindow {
     pub id: u64,
-    pub base_image: RgbaImage,
-    pub display_image: RgbaImage,
+    /// Single owned RGBA image (rotations & flips are 100% lossless in-place permutations,
+    /// cutting per-pin CPU RAM in half compared to holding separate base + display copies).
+    pub image: RgbaImage,
     texture: Option<TextureHandle>,
     texture_dirty: bool,
 
     pub init_pos: Pos2,
     pub scale: f32,
     pub opacity: f32,
-    pub rot_quarters: u8,
-    pub flip_h: bool,
-    pub flip_v: bool,
     pub click_through: bool,
     pub thumbnail_mode: bool,
 
@@ -55,16 +53,12 @@ impl PinWindow {
     pub fn new(id: u64, image: RgbaImage, init_pos: Pos2, config: &AppConfig) -> Self {
         Self {
             id,
-            display_image: image.clone(),
-            base_image: image,
+            image,
             texture: None,
             texture_dirty: true,
             init_pos,
             scale: 1.0,
             opacity: config.pin_default_opacity.clamp(0.15, 1.0),
-            rot_quarters: 0,
-            flip_h: false,
-            flip_v: false,
             click_through: false,
             thumbnail_mode: false,
             annotating: false,
@@ -93,37 +87,52 @@ impl PinWindow {
         if self.thumbnail_mode {
             return Vec2::splat(76.0);
         }
-        let w = (self.display_image.width() as f32 / ppp * self.scale).clamp(48.0, 2600.0);
-        let h = (self.display_image.height() as f32 / ppp * self.scale).clamp(48.0, 1800.0);
+        let w = (self.image.width() as f32 / ppp * self.scale).clamp(48.0, 2600.0);
+        let h = (self.image.height() as f32 / ppp * self.scale).clamp(48.0, 1800.0);
         let extra_h = if self.annotating { 42.0 } else { 0.0 };
         Vec2::new(w.max(if self.annotating { 440.0 } else { 48.0 }), h + extra_h)
     }
 
-    fn rebuild_transformed_image(&mut self) {
-        self.display_image =
-            transform_image(&self.base_image, self.rot_quarters, self.flip_h, self.flip_v);
+    pub fn release_texture(&mut self) {
+        self.texture = None;
         self.texture_dirty = true;
     }
 
-    fn bake_annotations(&mut self, font: Option<&FontVec>) {
+    fn rotate_ccw_90(&mut self) {
+        self.image = image::imageops::rotate270(&self.image);
+        self.texture_dirty = true;
+    }
+
+    fn rotate_cw_90(&mut self) {
+        self.image = image::imageops::rotate90(&self.image);
+        self.texture_dirty = true;
+    }
+
+    fn flip_horizontal(&mut self) {
+        image::imageops::flip_horizontal_in_place(&mut self.image);
+        self.texture_dirty = true;
+    }
+
+    fn flip_vertical(&mut self) {
+        image::imageops::flip_vertical_in_place(&mut self.image);
+        self.texture_dirty = true;
+    }
+
+    fn bake_annotations(&mut self, font: Option<&FontRef<'_>>) {
         if self.stack.items.is_empty() {
             return;
         }
-        let baked = composite_annotations(&self.display_image, [0.0, 0.0], &self.stack.items, font);
-        self.base_image = baked.clone();
-        self.display_image = baked;
-        self.rot_quarters = 0;
-        self.flip_h = false;
-        self.flip_v = false;
+        let owned = std::mem::replace(&mut self.image, RgbaImage::new(0, 0));
+        self.image = composite_annotations_owned(owned, [0.0, 0.0], &self.stack.items, font);
         self.stack = AnnotationStack::new();
         self.texture_dirty = true;
     }
 
-    pub fn current_export_image(&self, font: Option<&FontVec>) -> RgbaImage {
+    pub fn current_export_image(&self, font: Option<&FontRef<'_>>) -> RgbaImage {
         if self.stack.items.is_empty() {
-            self.display_image.clone()
+            self.image.clone()
         } else {
-            composite_annotations(&self.display_image, [0.0, 0.0], &self.stack.items, font)
+            composite_annotations(&self.image, [0.0, 0.0], &self.stack.items, font)
         }
     }
 
@@ -136,7 +145,7 @@ impl PinWindow {
         &mut self,
         root_ctx: &egui::Context,
         config: &AppConfig,
-        font: Option<&FontVec>,
+        font: Option<&FontRef<'_>>,
     ) -> PinAction {
         let mut action = PinAction::None;
         let ppp = root_ctx.pixels_per_point().max(1.0);
@@ -157,6 +166,7 @@ impl PinWindow {
 
         root_ctx.show_viewport_immediate(self.viewport_id(), builder, |ctx, _class| {
             if ctx.input(|i| i.viewport().close_requested()) {
+                self.release_texture();
                 action = PinAction::Close;
                 return;
             }
@@ -173,6 +183,10 @@ impl PinWindow {
             }
 
             action = self.ui_contents(ctx, config, font, ppp);
+            if matches!(action, PinAction::Close) {
+                self.release_texture();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
         });
 
         action
@@ -182,7 +196,7 @@ impl PinWindow {
         &mut self,
         ctx: &egui::Context,
         config: &AppConfig,
-        font: Option<&FontVec>,
+        font: Option<&FontRef<'_>>,
         ppp: f32,
     ) -> PinAction {
         apply_theme(ctx, config.theme);
@@ -191,7 +205,9 @@ impl PinWindow {
         let now = ctx.input(|i| i.time);
 
         if self.texture_dirty || self.texture.is_none() {
-            let ci = rgba_to_color_image(&self.display_image);
+            // Drop old texture before uploading transformed one so two GL textures never coexist
+            self.texture = None;
+            let ci = rgba_to_color_image(&self.image);
             self.texture = Some(ctx.load_texture(
                 format!("pin_tex_{}", self.id),
                 ci,
@@ -240,23 +256,18 @@ impl PinWindow {
             } else {
                 // Snipaste Pin Transform hotkeys: 1/2 rotate, 3/4 flip, +/-/0 scale
                 if i.key_pressed(Key::Num1) {
-                    self.rot_quarters = (self.rot_quarters + 3) % 4;
-                    self.rebuild_transformed_image();
+                    self.rotate_ccw_90();
                     self.pending_resize = Some(self.desired_logical_size(ppp));
                     self.hud_message = Some(("逆时针旋转 90°".to_owned(), now + 1.2));
                 } else if i.key_pressed(Key::Num2) {
-                    self.rot_quarters = (self.rot_quarters + 1) % 4;
-                    self.rebuild_transformed_image();
+                    self.rotate_cw_90();
                     self.pending_resize = Some(self.desired_logical_size(ppp));
                     self.hud_message = Some(("顺时针旋转 90°".to_owned(), now + 1.2));
                 } else if i.key_pressed(Key::Num3) {
-                    self.flip_h = !self.flip_h;
-                    self.rebuild_transformed_image();
+                    self.flip_horizontal();
                     self.hud_message = Some(("水平翻转".to_owned(), now + 1.2));
                 } else if i.key_pressed(Key::Num4) {
-                    self.flip_v = !self.flip_v;
-                    self.rebuild_transformed_image();
-                    self.pending_resize = Some(self.desired_logical_size(ppp));
+                    self.flip_vertical();
                     self.hud_message = Some(("垂直翻转".to_owned(), now + 1.2));
                 } else if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
                     self.scale = (self.scale * 1.1).clamp(0.15, 5.0);
@@ -406,9 +417,9 @@ impl PinWindow {
                     );
                 }
 
-                // Coordinate converters between display_image physical pixels and pin UI rect
-                let img_w = self.display_image.width().max(1) as f32;
-                let img_h = self.display_image.height().max(1) as f32;
+                // Coordinate converters between image physical pixels and pin UI rect
+                let img_w = self.image.width().max(1) as f32;
+                let img_h = self.image.height().max(1) as f32;
                 let img_to_ui = |p: [f32; 2]| -> Pos2 {
                     Pos2::new(
                         rect.min.x + (p[0] / img_w) * rect.width(),
@@ -428,7 +439,7 @@ impl PinWindow {
                     paint_annotations_on_canvas(
                         &painter,
                         &self.stack.items,
-                        Some(&self.display_image),
+                        Some(&self.image),
                         None,
                         img_to_ui,
                         ui_scale,
@@ -437,7 +448,7 @@ impl PinWindow {
                         paint_annotations_on_canvas(
                             &painter,
                             std::slice::from_ref(d),
-                            Some(&self.display_image),
+                            Some(&self.image),
                             None,
                             img_to_ui,
                             ui_scale,
@@ -514,25 +525,21 @@ impl PinWindow {
                     }
                     ui.separator();
                     if pin_menu_item(ui, &palette, "逆时针旋转 90°", "1", false).clicked() {
-                        self.rot_quarters = (self.rot_quarters + 3) % 4;
-                        self.rebuild_transformed_image();
+                        self.rotate_ccw_90();
                         self.pending_resize = Some(self.desired_logical_size(ppp));
                         ui.close_menu();
                     }
                     if pin_menu_item(ui, &palette, "顺时针旋转 90°", "2", false).clicked() {
-                        self.rot_quarters = (self.rot_quarters + 1) % 4;
-                        self.rebuild_transformed_image();
+                        self.rotate_cw_90();
                         self.pending_resize = Some(self.desired_logical_size(ppp));
                         ui.close_menu();
                     }
                     if pin_menu_item(ui, &palette, "水平翻转", "3", false).clicked() {
-                        self.flip_h = !self.flip_h;
-                        self.rebuild_transformed_image();
+                        self.flip_horizontal();
                         ui.close_menu();
                     }
                     if pin_menu_item(ui, &palette, "垂直翻转", "4", false).clicked() {
-                        self.flip_v = !self.flip_v;
-                        self.rebuild_transformed_image();
+                        self.flip_vertical();
                         ui.close_menu();
                     }
                     if pin_menu_item(ui, &palette, "重置缩放与透明度", "0", false).clicked() {

@@ -234,12 +234,14 @@ impl SnipOverlay {
             }
 
             if ctx.input(|i| i.viewport().close_requested()) {
+                self.texture = None;
                 outcome = OverlayOutcome::Cancel;
                 return;
             }
 
             outcome = self.ui_contents(ctx, config, history);
             if !matches!(outcome, OverlayOutcome::None) {
+                self.texture = None;
                 platform::hide_window_by_title(OVERLAY_WINDOW_TITLE);
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -872,13 +874,15 @@ impl SnipOverlay {
 
     fn apply_history_entry(&mut self, history: &[HistoryEntry], idx: usize) {
         if let Some(entry) = history.get(idx) {
-            self.capture = entry.capture.clone();
-            self.selection = Some(entry.selection);
-            self.stack = AnnotationStack::from_items(entry.annotations.clone());
-            self.history_cursor = Some(idx);
             self.texture = None;
-            self.draft_annotation = None;
-            self.selected_annotation = None;
+            if let Some(cap) = entry.load_capture() {
+                self.capture = cap;
+                self.selection = Some(entry.selection);
+                self.stack = AnnotationStack::from_items(entry.annotations.clone());
+                self.history_cursor = Some(idx);
+                self.draft_annotation = None;
+                self.selected_annotation = None;
+            }
         }
     }
 

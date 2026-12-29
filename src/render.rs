@@ -1,26 +1,42 @@
 use crate::annotation::{Annotation, AnnotationKind};
 use crate::config::ImageFormatPref;
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use image::{ImageBuffer, Rgba, RgbaImage};
 use std::path::Path;
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform,
+    Color, FillRule, IntSize, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform,
 };
 
-/// Render all annotations onto a base RGBA image.
+/// Render all annotations onto a base RGBA image (borrowing variant).
 /// `offset` is subtracted from every annotation coordinate (e.g. selection top-left `[sel.x, sel.y]`).
 pub fn composite_annotations(
     base: &RgbaImage,
     offset: [f32; 2],
     annotations: &[Annotation],
-    font: Option<&FontVec>,
+    font: Option<&FontRef<'_>>,
+) -> RgbaImage {
+    if base.width() == 0 || base.height() == 0 || annotations.is_empty() {
+        return base.clone();
+    }
+    composite_annotations_owned(base.clone(), offset, annotations, font)
+}
+
+/// Zero-extra-copy in-place annotation rasterizer.
+/// Consecutive vector annotations share a single `tiny_skia::Pixmap` wrapped directly around
+/// the owned `RgbaImage` pixel buffer via `Pixmap::from_vec` / `Pixmap::take`, avoiding N× full-image churn.
+pub fn composite_annotations_owned(
+    base: RgbaImage,
+    offset: [f32; 2],
+    annotations: &[Annotation],
+    font: Option<&FontRef<'_>>,
 ) -> RgbaImage {
     let (w, h) = base.dimensions();
     if w == 0 || h == 0 || annotations.is_empty() {
-        return base.clone();
+        return base;
     }
 
-    let mut out = base.clone();
+    let mut out = base;
+    let mut active_pixmap: Option<Pixmap> = None;
 
     for ann in annotations {
         match &ann.kind {
@@ -29,6 +45,9 @@ pub fn composite_annotations(
                 end,
                 block_size,
             } => {
+                if let Some(pm) = active_pixmap.take() {
+                    out = pixmap_into_rgba_inplace(pm);
+                }
                 let x0 = (start[0].min(end[0]) - offset[0]).floor() as i32;
                 let y0 = (start[1].min(end[1]) - offset[1]).floor() as i32;
                 let x1 = (start[0].max(end[0]) - offset[0]).ceil() as i32;
@@ -36,6 +55,9 @@ pub fn composite_annotations(
                 apply_mosaic(&mut out, x0, y0, x1, y1, (*block_size).max(4));
             }
             AnnotationKind::BlurRect { start, end, radius } => {
+                if let Some(pm) = active_pixmap.take() {
+                    out = pixmap_into_rgba_inplace(pm);
+                }
                 let x0 = (start[0].min(end[0]) - offset[0]).floor() as i32;
                 let y0 = (start[1].min(end[1]) - offset[1]).floor() as i32;
                 let x1 = (start[0].max(end[0]) - offset[0]).ceil() as i32;
@@ -43,58 +65,68 @@ pub fn composite_annotations(
                 apply_gaussian_blur(&mut out, x0, y0, x1, y1, (*radius).clamp(2, 32));
             }
             _ => {
-                if let Some(mut pixmap) = rgba_to_pixmap(&out) {
-                    draw_vector_annotation(&mut pixmap, ann, offset, font);
-                    out = pixmap_to_rgba(&pixmap);
+                if active_pixmap.is_none() {
+                    let placeholder = RgbaImage::new(0, 0);
+                    let owned = std::mem::replace(&mut out, placeholder);
+                    active_pixmap = rgba_into_pixmap_inplace(owned);
+                }
+                if let Some(pm) = active_pixmap.as_mut() {
+                    draw_vector_annotation(pm, ann, offset, font);
                 }
             }
         }
     }
 
+    if let Some(pm) = active_pixmap.take() {
+        out = pixmap_into_rgba_inplace(pm);
+    }
+
     out
 }
 
-fn rgba_to_pixmap(img: &RgbaImage) -> Option<Pixmap> {
+fn rgba_into_pixmap_inplace(img: RgbaImage) -> Option<Pixmap> {
     let (w, h) = img.dimensions();
-    let mut pixmap = Pixmap::new(w, h)?;
-    let dst = pixmap.data_mut();
-    for (s, d) in img.as_raw().chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-        // tiny-skia expects premultiplied RGBA
-        let a = s[3] as u16;
-        d[0] = ((s[0] as u16 * a + 127) / 255) as u8;
-        d[1] = ((s[1] as u16 * a + 127) / 255) as u8;
-        d[2] = ((s[2] as u16 * a + 127) / 255) as u8;
-        d[3] = s[3];
-    }
-    Some(pixmap)
-}
-
-fn pixmap_to_rgba(pixmap: &Pixmap) -> RgbaImage {
-    let w = pixmap.width();
-    let h = pixmap.height();
-    let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
-    for (s, d) in pixmap.data().chunks_exact(4).zip(out.chunks_exact_mut(4)) {
-        let a = s[3];
-        if a == 0 {
-            d.copy_from_slice(&[0, 0, 0, 0]);
-        } else if a == 255 {
-            d.copy_from_slice(s);
-        } else {
-            let af = a as f32 / 255.0;
-            d[0] = ((s[0] as f32 / af).min(255.0)) as u8;
-            d[1] = ((s[1] as f32 / af).min(255.0)) as u8;
-            d[2] = ((s[2] as f32 / af).min(255.0)) as u8;
-            d[3] = a;
+    let size = IntSize::from_wh(w, h)?;
+    let mut raw = img.into_raw();
+    // Premultiply alpha in-place (fast-path skips fully opaque pixels common in screenshots)
+    for px in raw.chunks_exact_mut(4) {
+        let a = px[3];
+        if a != 255 {
+            let a16 = a as u16;
+            px[0] = ((px[0] as u16 * a16 + 127) / 255) as u8;
+            px[1] = ((px[1] as u16 * a16 + 127) / 255) as u8;
+            px[2] = ((px[2] as u16 * a16 + 127) / 255) as u8;
         }
     }
-    RgbaImage::from_raw(w, h, out).unwrap_or_else(|| RgbaImage::new(w, h))
+    Pixmap::from_vec(raw, size)
+}
+
+fn pixmap_into_rgba_inplace(pixmap: Pixmap) -> RgbaImage {
+    let w = pixmap.width();
+    let h = pixmap.height();
+    let mut raw = pixmap.take();
+    // Un-premultiply alpha in-place (fast-path skips fully opaque pixels)
+    for px in raw.chunks_exact_mut(4) {
+        let a = px[3];
+        if a == 0 {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+        } else if a != 255 {
+            let inv = 255.0 / (a as f32);
+            px[0] = ((px[0] as f32 * inv).min(255.0)) as u8;
+            px[1] = ((px[1] as f32 * inv).min(255.0)) as u8;
+            px[2] = ((px[2] as f32 * inv).min(255.0)) as u8;
+        }
+    }
+    RgbaImage::from_raw(w, h, raw).unwrap_or_else(|| RgbaImage::new(w, h))
 }
 
 fn draw_vector_annotation(
     pixmap: &mut Pixmap,
     ann: &Annotation,
     offset: [f32; 2],
-    font: Option<&FontVec>,
+    font: Option<&FontRef<'_>>,
 ) {
     let mut paint = Paint::default();
     paint.anti_alias = true;
@@ -442,7 +474,7 @@ pub fn apply_gaussian_blur(
     }
 }
 
-fn measure_text(font: &FontVec, text: &str, font_size: f32) -> (f32, f32) {
+fn measure_text(font: &FontRef<'_>, text: &str, font_size: f32) -> (f32, f32) {
     let scale = PxScale::from(font_size);
     let scaled = font.as_scaled(scale);
     let mut x = 0.0f32;
@@ -459,7 +491,7 @@ fn measure_text(font: &FontVec, text: &str, font_size: f32) -> (f32, f32) {
     (x, h)
 }
 
-fn measure_multiline_text(font: &FontVec, text: &str, font_size: f32) -> (f32, f32) {
+fn measure_multiline_text(font: &FontRef<'_>, text: &str, font_size: f32) -> (f32, f32) {
     let scale = PxScale::from(font_size);
     let scaled = font.as_scaled(scale);
     let line_h = (scaled.ascent() - scaled.descent() + scaled.line_gap()).max(font_size * 1.25);
@@ -478,7 +510,7 @@ fn measure_multiline_text(font: &FontVec, text: &str, font_size: f32) -> (f32, f
 
 fn draw_multiline_text_on_pixmap(
     pixmap: &mut Pixmap,
-    font: &FontVec,
+    font: &FontRef<'_>,
     text: &str,
     x: f32,
     y: f32,
@@ -503,7 +535,7 @@ fn draw_multiline_text_on_pixmap(
 
 fn draw_text_on_pixmap(
     pixmap: &mut Pixmap,
-    font: &FontVec,
+    font: &FontRef<'_>,
     text: &str,
     x: f32,
     y: f32,
@@ -556,7 +588,7 @@ fn draw_text_on_pixmap(
 }
 
 /// Render clipboard plain text into a clean Snipaste-style pin card image.
-pub fn render_text_pin_card(text: &str, font: Option<&FontVec>) -> RgbaImage {
+pub fn render_text_pin_card(text: &str, font: Option<&FontRef<'_>>) -> RgbaImage {
     let font_size = 20.0;
     let padding = 18.0;
     let max_width = 560.0f32;
@@ -600,10 +632,10 @@ pub fn render_text_pin_card(text: &str, font: Option<&FontVec>) -> RgbaImage {
         );
     }
 
-    pixmap_to_rgba(&pixmap)
+    pixmap_into_rgba_inplace(pixmap)
 }
 
-fn wrap_text(font: &FontVec, text: &str, font_size: f32, max_w: f32) -> Vec<String> {
+fn wrap_text(font: &FontRef<'_>, text: &str, font_size: f32, max_w: f32) -> Vec<String> {
     let mut out = Vec::new();
     for raw_line in text.replace("\r\n", "\n").split('\n') {
         if raw_line.is_empty() {
@@ -633,7 +665,7 @@ fn wrap_text(font: &FontVec, text: &str, font_size: f32, max_w: f32) -> Vec<Stri
 }
 
 /// Render a clipboard color string (`#RRGGBB` / `rgb(...)`) into a clean swatch card.
-pub fn render_color_pin_card(hex: &str, rgba: [u8; 4], font: Option<&FontVec>) -> RgbaImage {
+pub fn render_color_pin_card(hex: &str, rgba: [u8; 4], font: Option<&FontRef<'_>>) -> RgbaImage {
     let w = 240u32;
     let h = 150u32;
     let mut pixmap = Pixmap::new(w, h).unwrap();
@@ -661,10 +693,11 @@ pub fn render_color_pin_card(hex: &str, rgba: [u8; 4], font: Option<&FontVec>) -
         );
     }
 
-    pixmap_to_rgba(&pixmap)
+    pixmap_into_rgba_inplace(pixmap)
 }
 
-/// Lossless 90° rotation (`rot_quarters` in 0..4 clockwise) and horizontal/vertical flip for Pin windows.
+/// Lossless 90° rotation (`rot_quarters` in 0..4 clockwise) and horizontal/vertical flip for tests/helpers.
+#[cfg(test)]
 pub fn transform_image(img: &RgbaImage, rot_quarters: u8, flip_h: bool, flip_v: bool) -> RgbaImage {
     let mut out = match rot_quarters % 4 {
         1 => image::imageops::rotate90(img),
@@ -772,7 +805,7 @@ pub fn generate_app_icon_rgba() -> (Vec<u8>, u32, u32) {
         pixmap.fill_path(&dot, &amber, FillRule::Winding, Transform::identity(), None);
     }
 
-    let rgba = pixmap_to_rgba(&pixmap);
+    let rgba = pixmap_into_rgba_inplace(pixmap);
     (rgba.into_raw(), size, size)
 }
 
@@ -896,10 +929,36 @@ mod tests {
 
     #[test]
     fn test_cjk_font_and_text_pin_card() {
-        let font = crate::platform::load_system_cjk_font()
-            .and_then(|b| FontVec::try_from_vec(b).ok());
+        let font = crate::platform::load_system_cjk_font_static()
+            .and_then(|b| FontRef::try_from_slice(b).ok());
         let card = render_text_pin_card("RustSnip 截图贴图测试\n支持中文自动换行", font.as_ref());
         assert!(card.width() >= 120 && card.height() >= 64);
+    }
+
+    #[test]
+    fn test_history_store_offload_and_reload() {
+        use crate::capture::{HistoryStore, ScreenCapture};
+        use std::sync::Arc;
+
+        let store = HistoryStore::new();
+        let img = RgbaImage::from_fn(96, 64, |x, y| Rgba([x as u8, y as u8, 200, 255]));
+        let cap = ScreenCapture {
+            image: Arc::new(img.clone()),
+            origin_x: 10,
+            origin_y: 20,
+            width: 96,
+            height: 64,
+            windows: Vec::new(),
+        };
+        let entry = store.create_entry(1, cap, PhysRect::new(0, 0, 96, 64), Vec::new(), &img);
+        // Wait briefly for background PNG offload
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let reloaded = entry.load_capture().expect("History entry should reload");
+        assert_eq!(reloaded.width, 96);
+        assert_eq!(reloaded.height, 64);
+        assert_eq!(reloaded.pixel_rgba(12, 34), [12, 34, 200, 255]);
+        let thumb = entry.decode_thumbnail().expect("Thumbnail PNG should decode");
+        assert_eq!(thumb.dimensions(), (96, 64));
     }
 
     #[cfg(windows)]

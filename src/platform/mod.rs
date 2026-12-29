@@ -212,38 +212,78 @@ impl ElementScanner {
     }
 }
 
-/// Load a system font that supports Chinese (CJK) characters for both egui UI and image export.
-pub fn load_system_cjk_font() -> Option<Vec<u8>> {
+/// Trim unused heap/working-set pages when returning to idle tray state.
+pub fn trim_process_memory() {
     #[cfg(windows)]
-    let candidates = [
-        r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\msyh.ttf",
-        r"C:\Windows\Fonts\simhei.ttf",
-        r"C:\Windows\Fonts\simsun.ttc",
-        r"C:\Windows\Fonts\Deng.ttf",
-        r"C:\Windows\Fonts\seguisb.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-    ];
+    windows::trim_process_memory();
     #[cfg(target_os = "macos")]
-    let candidates = [
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/System/Library/Fonts/Supplemental/Songti.ttc",
-        "/System/Library/Fonts/Helvetica.ttc",
-    ];
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let candidates = [
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ];
+    macos::trim_process_memory();
+}
 
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            return Some(bytes);
-        }
+pub fn is_pid_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        windows::is_pid_alive(pid)
     }
-    None
+    #[cfg(target_os = "macos")]
+    {
+        macos::is_pid_alive(pid)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Memory-map a system CJK font read-only once for the process lifetime so both egui UI and
+/// image export share the exact same OS file-backed pages with ~0 private heap overhead.
+pub fn load_system_cjk_font_static() -> Option<&'static [u8]> {
+    use std::sync::OnceLock;
+    static FONT_SLICE: OnceLock<Option<&'static [u8]>> = OnceLock::new();
+
+    *FONT_SLICE.get_or_init(|| {
+        #[cfg(windows)]
+        let candidates = [
+            r"C:\Windows\Fonts\msyh.ttc",
+            r"C:\Windows\Fonts\msyh.ttf",
+            r"C:\Windows\Fonts\simhei.ttf",
+            r"C:\Windows\Fonts\simsun.ttc",
+            r"C:\Windows\Fonts\Deng.ttf",
+            r"C:\Windows\Fonts\seguisb.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+        ];
+        #[cfg(target_os = "macos")]
+        let candidates = [
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/System/Library/Fonts/Supplemental/Songti.ttc",
+            "/System/Library/Fonts/Helvetica.ttc",
+        ];
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let candidates = [
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ];
+
+        for path in candidates {
+            #[cfg(windows)]
+            if let Some(mapped) = windows::mmap_readonly_static(path) {
+                return Some(mapped);
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(mapped) = macos::mmap_readonly_static(path) {
+                return Some(mapped);
+            }
+            if let Ok(bytes) = std::fs::read(path) {
+                if !bytes.is_empty() {
+                    return Some(Box::leak(bytes.into_boxed_slice()));
+                }
+            }
+        }
+        None
+    })
 }

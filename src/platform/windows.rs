@@ -6,7 +6,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::{mpsc, Arc, Mutex};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, BOOL, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS,
-    HANDLE, HWND, LPARAM, POINT, RECT, WAIT_OBJECT_0,
+    GENERIC_READ, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, POINT, RECT, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -16,8 +16,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, HMONITOR, MONITORINFO, SRCCOPY,
 };
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, GetFileSizeEx, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, OPEN_EXISTING,
+};
 use windows_sys::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, SAFEARRAY,
+};
+use windows_sys::Win32::System::Memory::{
+    CreateFileMappingW, GetProcessHeap, HeapCompact, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY,
 };
 use windows_sys::Win32::System::Ole::{
     SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetElement,
@@ -28,8 +34,9 @@ use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, GetCurrentProcessId, OpenEventW, SetEvent, WaitForSingleObject,
-    EVENT_MODIFY_STATE,
+    CreateEventW, CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenEventW, OpenProcess,
+    SetEvent, SetProcessWorkingSetSize, WaitForSingleObject, EVENT_MODIFY_STATE,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::System::Variant::{VariantClear, VARIANT, VT_ARRAY, VT_BOOL, VT_R8};
 use windows_sys::Win32::UI::Accessibility::{
@@ -927,4 +934,79 @@ pub fn poll_activate_signal() -> bool {
         return false;
     }
     unsafe { WaitForSingleObject(raw as HANDLE, 0) == WAIT_OBJECT_0 }
+}
+
+/// Map a read-only system font file directly into shared OS file-backed pages (0 Private Commit bytes).
+/// The view stays valid for the lifetime of the process.
+pub fn mmap_readonly_static(path: &str) -> Option<&'static [u8]> {
+    let wide = to_wide(path);
+    unsafe {
+        let file = CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_READ,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        );
+        if file == INVALID_HANDLE_VALUE || file.is_null() {
+            return None;
+        }
+        let mut size_i64: i64 = 0;
+        if GetFileSizeEx(file, &mut size_i64) == 0 || size_i64 <= 0 || size_i64 > 256 * 1024 * 1024
+        {
+            CloseHandle(file);
+            return None;
+        }
+        let mapping = CreateFileMappingW(
+            file,
+            std::ptr::null(),
+            PAGE_READONLY,
+            0,
+            0,
+            std::ptr::null(),
+        );
+        CloseHandle(file);
+        if mapping.is_null() {
+            return None;
+        }
+        let view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size_i64 as usize);
+        // Safe to close mapping handle immediately; OS keeps the section alive while the view is mapped.
+        CloseHandle(mapping);
+        if view.Value.is_null() {
+            return None;
+        }
+        Some(std::slice::from_raw_parts(
+            view.Value as *const u8,
+            size_i64 as usize,
+        ))
+    }
+}
+
+/// Compact the process heap and ask Windows Memory Manager to trim unused working-set pages.
+pub fn trim_process_memory() {
+    unsafe {
+        let heap = GetProcessHeap();
+        if !heap.is_null() {
+            HeapCompact(heap, 0);
+        }
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+/// Check whether a process with `pid` is currently alive (used to sweep stale temp history dirs).
+pub fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            false
+        } else {
+            CloseHandle(h);
+            true
+        }
+    }
 }

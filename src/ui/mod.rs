@@ -18,14 +18,21 @@ pub const ACCENT_CYAN: Color32 = Color32::from_rgb(14, 165, 233);
 
 pub fn configure_fonts_and_style(
     ctx: &egui::Context,
-    cjk_font_bytes: Option<&[u8]>,
+    cjk_font_bytes: Option<&'static [u8]>,
     theme_mode: ThemeMode,
 ) {
     if let Some(bytes) = cjk_font_bytes {
         let mut fonts = FontDefinitions::default();
+        // Drop unused bundled emoji fonts (all UI icons are vector-drawn) to save memory & atlas space.
+        fonts.font_data.remove("NotoEmoji-Regular");
+        fonts.font_data.remove("emoji-icon-font");
+        for list in fonts.families.values_mut() {
+            list.retain(|name| name != "NotoEmoji-Regular" && name != "emoji-icon-font");
+        }
+        // Zero-copy reference to the read-only memory-mapped system CJK font
         fonts.font_data.insert(
             "system_cjk".to_owned(),
-            Arc::new(FontData::from_owned(bytes.to_vec())),
+            Arc::new(FontData::from_static(bytes)),
         );
         if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
             prop.insert(0, "system_cjk".to_owned());

@@ -55,6 +55,14 @@ impl MainPanel {
         ViewportId::from_hash_of("rustsnip_main_panel")
     }
 
+    /// Free all GPU thumbnail textures (e.g. when hiding panel to tray or leaving History tab).
+    pub fn clear_thumb_cache(&mut self) {
+        if !self.thumb_cache.is_empty() {
+            self.thumb_cache.clear();
+            self.thumb_cache.shrink_to_fit();
+        }
+    }
+
     pub fn show(
         &mut self,
         root_ctx: &egui::Context,
@@ -253,6 +261,9 @@ impl MainPanel {
                 });
 
             // Central Workspace
+            if self.tab != PanelTab::History {
+                self.clear_thumb_cache();
+            }
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::new()
@@ -498,10 +509,17 @@ impl MainPanel {
             return action;
         }
 
+        // Prune GPU textures for evicted history entries
+        self.thumb_cache
+            .retain(|id, _| history.iter().any(|e| e.id == *id));
+
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (idx, entry) in history.iter().enumerate().rev() {
                 let tex = self.thumb_cache.entry(entry.id).or_insert_with(|| {
-                    let ci = rgba_to_color_image(&entry.thumbnail);
+                    let img = entry
+                        .decode_thumbnail()
+                        .unwrap_or_else(|| image::RgbaImage::new(1, 1));
+                    let ci = rgba_to_color_image(&img);
                     ctx.load_texture(format!("hist_thumb_{}", entry.id), ci, TextureOptions::LINEAR)
                 });
 

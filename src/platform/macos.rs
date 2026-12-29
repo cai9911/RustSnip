@@ -40,6 +40,9 @@ const K_CF_NUMBER_FLOAT64_TYPE: i32 = 6;
 
 const LOCK_EX: i32 = 2;
 const LOCK_NB: i32 = 4;
+const PROT_READ: i32 = 1;
+const MAP_SHARED: i32 = 1;
+const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -128,6 +131,16 @@ extern "C" {
 
 extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
+    fn mmap(
+        addr: *mut c_void,
+        len: usize,
+        prot: i32,
+        flags: i32,
+        fd: i32,
+        offset: i64,
+    ) -> *mut c_void;
+    fn kill(pid: i32, sig: i32) -> i32;
+    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
 }
 
 /// Active backing scale factor (stored as `f32::to_bits()`) used to map between Quartz points
@@ -616,4 +629,41 @@ pub fn poll_activate_signal() -> bool {
     } else {
         false
     }
+}
+
+/// Map a read-only system font file directly into shared OS file-backed pages (0 Private RAM).
+pub fn mmap_readonly_static(path: &str) -> Option<&'static [u8]> {
+    let file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len == 0 || len > 256 * 1024 * 1024 {
+        return None;
+    }
+    let ptr = unsafe {
+        mmap(
+            std::ptr::null_mut(),
+            len as usize,
+            PROT_READ,
+            MAP_SHARED,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    // Closing `file` after `mmap` keeps the read-only mapping valid on POSIX/macOS.
+    if ptr.is_null() || ptr == MAP_FAILED {
+        return None;
+    }
+    unsafe { Some(std::slice::from_raw_parts(ptr as *const u8, len as usize)) }
+}
+
+pub fn trim_process_memory() {
+    unsafe {
+        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+pub fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    unsafe { kill(pid as i32, 0) == 0 }
 }
