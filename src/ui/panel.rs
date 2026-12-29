@@ -127,7 +127,7 @@ impl MainPanel {
                                     .inner_margin(egui::Margin::symmetric(7, 1))
                                     .show(ui, |ui| {
                                         ui.label(
-                                            RichText::new("v0.1")
+                                            RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
                                                 .size(10.5)
                                                 .strong()
                                                 .color(palette.accent),
